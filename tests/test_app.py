@@ -6,7 +6,7 @@ from app import main
 
 @pytest.fixture
 def client(monkeypatch):
-    for name in ('AI_BASE_URL','AI_API_KEY','AI_MODEL','GITHUB_TOKEN','DATABASE_URL','EMBEDDING_MODEL'):
+    for name in ('AI_BASE_URL','AI_API_KEY','AI_MODEL','GITHUB_TOKEN','DATABASE_URL','EMBEDDING_MODEL','REQUIRE_AUTH_FOR_CHAT','GITHUB_CLIENT_ID','GITHUB_CLIENT_SECRET','SESSION_SECRET','GITHUB_CALLBACK_URL'):
         monkeypatch.delenv(name,raising=False)
     def handler(r):
         path=r.url.path
@@ -18,6 +18,7 @@ def client(monkeypatch):
             return httpx.Response(200,json={'encoding':'base64','content':base64.b64encode(b'Example source code').decode()})
         return httpx.Response(404)
     monkeypatch.setattr(main,'github_client',lambda:httpx.AsyncClient(base_url=main.API,transport=httpx.MockTransport(handler)))
+    main.app.middleware_stack = None
     return TestClient(main.app)
 
 def test_home(client): assert 'RepoMind' in client.get('/').text
@@ -41,3 +42,31 @@ def test_chat(client):
     assert r.status_code==200
     assert r.json()['mode']=='search' and 'Example source code' in r.json()['answer']
     assert all('.env' not in s['path'] for s in r.json()['sources'])
+
+
+def test_auth_disabled(client):
+    assert client.get('/api/auth/me').json()=={'enabled':False,'user':None}
+    assert client.get('/api/auth/login').status_code==503
+
+def test_status(client):
+    assert client.get('/api/status').json()['database']=='not_configured'
+
+def test_cross_site(client):
+    assert client.post('/api/analyze',headers={'sec-fetch-site':'cross-site'},json={'repository':'demo/sample'}).status_code==403
+
+def test_large_body(client):
+    assert client.post('/api/analyze',content='x'*9000).status_code==413
+
+def test_auth_required(client,monkeypatch):
+    monkeypatch.setenv('REQUIRE_AUTH_FOR_CHAT','1')
+    assert client.post('/api/chat',json={'repository':'demo/sample','question':'hello'}).status_code==401
+
+def test_oauth_state(client,monkeypatch):
+    monkeypatch.setenv('GITHUB_CLIENT_ID','test-id')
+    monkeypatch.setenv('GITHUB_CLIENT_SECRET','test-secret')
+    monkeypatch.setenv('SESSION_SECRET','x'*64)
+    monkeypatch.setenv('GITHUB_CALLBACK_URL','https://testserver/api/auth/callback')
+    r=client.get('/api/auth/login',follow_redirects=False)
+    assert r.status_code==303 and r.headers['location'].startswith('https://github.com/login/oauth/authorize?')
+    assert 'HttpOnly' in r.headers['set-cookie'] and 'Secure' in r.headers['set-cookie']
+    assert client.get('/api/auth/callback?code=fake&state=wrong').status_code==400

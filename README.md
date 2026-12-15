@@ -73,7 +73,14 @@ npm run build
 ```
 
 ## Limitations
-Mocked backend tests are not live integration tests. The Next.js build has not been verified locally due to registry access restrictions. The folder map is not a dependency graph, retrieval is lexical rather than vector-based, and file trees can be truncated. Only 400 paths are displayed. AI output needs source verification. No repository code is executed. Public hosting requires request quotas, authentication and abuse prevention. PostgreSQL caching and optional pgvector reranking are implemented; OAuth remains planned.
+Mocked backend tests are not live integration tests. The Next.js build has not been verified locally due to registry access restrictions. The folder map is not a dependency graph, retrieval is lexical rather than vector-based, and file trees can be truncated. Only 400 paths are displayed. AI output needs source verification. No repository code is executed. Public hosting requires request quotas, authentication and abuse prevention. PostgreSQL caching and optional pgvector reranking are implemented; optional GitHub OAuth is implemented and requires configuration.
 
 ## Database (v0.3)
 Set DATABASE_URL to a PostgreSQL connection URL with SSL enabled, then apply `database/schema.sql`. Repository summaries cache for five minutes. Optional EMBEDDING_BASE_URL, EMBEDDING_API_KEY and EMBEDDING_MODEL configure a provider supporting 384-dimensional embeddings. Only the five lexically selected excerpts are reranked; this is not full-repository semantic indexing. Source excerpts are sent to the embedding provider and stored in the database. Keep credentials server-side. Without configuration the app falls back to live GitHub and lexical search.
+
+## Authentication and public demo (v0.4)
+The app supports optional GitHub sign-in without storing provider tokens. Register a GitHub OAuth App with the canonical HTTPS callback `/api/auth/callback` on your chosen public frontend origin. Set GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_CALLBACK_URL and a random SESSION_SECRET of at least 32 characters **on the backend only**. Keep the callback host consistent with the frontend where sign-in starts. Set REQUIRE_AUTH_FOR_CHAT=1 before enabling a billable AI provider. OAuth protects chat only when that flag is set. The Next.js dashboard includes sign-in and sign-out. The standalone dashboard remains a guest interface.
+The demo guard enforces a global per-process limit of 30 analyze/chat requests per minute, three concurrent requests, 8 KiB body limit, and cross-site browser request rejection. It is not a distributed abuse-prevention system; production deployments need a shared quota store, monitoring and additional testing. `/api/status` reports integration states without disclosing credentials.
+
+## Deployment
+Backend: https://ubix-repomind-ai.onrender.com (free service can sleep). Frontend: set BACKEND_URL to the backend origin when deploying the frontend folder on Vercel. Do not commit secrets. Use the hosting dashboard to configure DATABASE_URL, AI and OAuth values.

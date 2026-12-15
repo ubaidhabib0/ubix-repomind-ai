@@ -55,3 +55,13 @@ async def semantic_rank(repo, sha, question, evidence):
     except (psycopg.Error,httpx.HTTPError,ValueError,KeyError,TypeError,IndexError):
         log.warning("Semantic reranking unavailable; using lexical ranking")
         return evidence
+
+async def status():
+    if not os.getenv("DATABASE_URL"): return "not_configured"
+    try:
+        conn=await connect()
+        async with conn:
+            cur=await conn.execute("SELECT to_regclass('public.repo_analysis') IS NOT NULL AND to_regclass('public.source_chunks') IS NOT NULL")
+            return "connected" if (await cur.fetchone())[0] else "schema_missing"
+    except psycopg.Error:
+        return "unavailable"

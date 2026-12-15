@@ -6,13 +6,16 @@ from pathlib import Path
 from urllib.parse import urlsplit, quote
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 load_dotenv()
-from app import storage
-app = FastAPI(title='UBIX RepoMind AI', version='0.3.0')
+from app import storage, auth
+from app.safety import DemoGuard
+app = FastAPI(title='UBIX RepoMind AI', version='0.4.0')
+app.include_router(auth.router)
+app.add_middleware(DemoGuard)
 API = 'https://api.github.com'
 IDENT = re.compile(r'[A-Za-z0-9_.-]+')
 LANG = {'.py':'Python','.ts':'TypeScript','.tsx':'TypeScript','.js':'JavaScript','.jsx':'JavaScript','.go':'Go','.rs':'Rust','.java':'Java','.cs':'C#','.cpp':'C++','.c':'C','.rb':'Ruby','.php':'PHP','.kt':'Kotlin','.swift':'Swift','.vue':'Vue','.html':'HTML','.css':'CSS','.sql':'SQL','.sh':'Shell','.md':'Markdown'}
@@ -94,6 +97,10 @@ def summarize(repo, meta, sha, files, truncated):
 @app.get('/api/health')
 def health(): return {'status':'ok','ai_enabled':bool(os.getenv('AI_API_KEY') and os.getenv('AI_MODEL') and os.getenv('AI_BASE_URL'))}
 
+@app.get('/api/status')
+async def status():
+    return {'database': await storage.status(), 'oauth_configured': bool(auth.config()), 'ai_configured': health()['ai_enabled'], 'embedding_configured': all(os.getenv(k) for k in ('EMBEDDING_BASE_URL','EMBEDDING_API_KEY','EMBEDDING_MODEL')), 'version': '0.4.0'}
+
 @app.post('/api/analyze')
 async def analyze(req: RepoRequest):
     repo = parse_repo(req.repository)
@@ -113,7 +120,9 @@ def rank_files(files, question):
     return sorted((f for f in files if eligible(f)),key=score,reverse=True)[:5]
 
 @app.post('/api/chat')
-async def chat(req: ChatRequest):
+async def chat(req: ChatRequest, request: Request):
+    if os.getenv('REQUIRE_AUTH_FOR_CHAT') == '1' and not auth.current_user(request):
+        raise HTTPException(401, 'Sign in with GitHub to use codebase chat.')
     repo = parse_repo(req.repository)
     evidence = []
     async with github_client() as client:
