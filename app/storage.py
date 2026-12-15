@@ -33,6 +33,33 @@ async def save(repo, payload):
     except psycopg.Error:
         log.warning("Database cache write unavailable")
 
+async def fetch_vectors(client, base, key, model, question, evidence):
+    texts = [question] + [e["excerpt"] for e in evidence]
+    if base.rstrip("/") in (
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "https://generativelanguage.googleapis.com/v1beta",
+    ):
+        # Native Gemini API supports explicit dimensionality and retrieval task types.
+        if model != "gemini-embedding-001":
+            raise ValueError("Unsupported native embedding model")
+        resource = "models/" + model
+        requests = [
+            {"model": resource, "content": {"parts": [{"text": text}]},
+             "outputDimensionality": 384,
+             "taskType": "RETRIEVAL_QUERY" if i == 0 else "RETRIEVAL_DOCUMENT"}
+            for i, text in enumerate(texts)
+        ]
+        response = await client.post(
+            "https://generativelanguage.googleapis.com/v1beta/" + resource + ":batchEmbedContents",
+            headers={"x-goog-api-key": key}, json={"requests": requests})
+        response.raise_for_status()
+        return [item["values"] for item in response.json()["embeddings"]]
+    response = await client.post(base.rstrip("/") + "/embeddings",
+        headers={"Authorization": "Bearer " + key},
+        json={"model": model, "input": texts, "dimensions": 384})
+    response.raise_for_status()
+    return [item["embedding"] for item in sorted(response.json()["data"], key=lambda x: x["index"])]
+
 async def semantic_rank(repo, sha, question, evidence):
     # Optional provider must support 384-dimensional embeddings.
     model = os.getenv("EMBEDDING_MODEL")
@@ -41,10 +68,10 @@ async def semantic_rank(repo, sha, question, evidence):
     if not (model and base and key and os.getenv("DATABASE_URL") and evidence): return evidence
     try:
         async with httpx.AsyncClient(timeout=20,follow_redirects=False) as client:
-            response=await client.post(base.rstrip("/")+"/embeddings",headers={"Authorization":"Bearer "+key},json={"model":model,"input":[question]+[e["excerpt"] for e in evidence],"dimensions":384})
-            response.raise_for_status()
-            vectors=[x["embedding"] for x in sorted(response.json()["data"],key=lambda x:x["index"])]
-        if len(vectors)!=len(evidence)+1 or any(len(v)!=384 or not all(isinstance(x,(int,float)) and math.isfinite(x) for x in v) for v in vectors): return evidence
+            vectors=await fetch_vectors(client, base, key, model, question, evidence)
+        if len(vectors)!=len(evidence)+1 or any(len(v)!=384 or not all(isinstance(x,(int,float)) and math.isfinite(x) for x in v) for v in vectors):
+            log.warning("Embedding provider returned an invalid vector count or dimension")
+            return evidence
         conn=await connect()
         async with conn:
             for e,v in zip(evidence,vectors[1:]):
@@ -52,6 +79,9 @@ async def semantic_rank(repo, sha, question, evidence):
             cur=await conn.execute("SELECT path FROM source_chunks WHERE repository=%s AND commit_sha=%s AND embedding_model=%s AND path=ANY(%s) ORDER BY embedding <=> %s::vector",(repo.lower(),sha,model,[e["path"] for e in evidence],json.dumps(vectors[0])))
             order={row[0]:i for i,row in enumerate(await cur.fetchall())}
         return sorted(evidence,key=lambda e:order.get(e["path"],len(order)))
+    except httpx.HTTPStatusError as exc:
+        log.warning("Embedding provider HTTP %s; using lexical ranking", exc.response.status_code)
+        return evidence
     except (psycopg.Error,httpx.HTTPError,ValueError,KeyError,TypeError,IndexError):
         log.warning("Semantic reranking unavailable; using lexical ranking")
         return evidence
