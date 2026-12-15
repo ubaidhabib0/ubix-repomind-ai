@@ -147,8 +147,14 @@ async def chat(req: ChatRequest, request: Request):
                 r.raise_for_status(); answer=r.json()['choices'][0]['message']['content']
                 if not isinstance(answer,str) or not answer.strip(): raise ValueError('Empty model response')
             return {'mode':'ai','answer':answer,'sources':sources}
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            reasons = {400:'Invalid model request',401:'Provider authentication failed',403:'Provider access denied',404:'Model or endpoint unavailable',429:'Provider quota or rate limit exceeded'}
+            note = f'AI provider returned HTTP {status_code}: {reasons.get(status_code, "Provider error")}. Showing retrieved evidence instead.'
+        except httpx.TimeoutException:
+            note='AI provider request timed out; showing retrieved evidence instead.'
         except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError):
-            note='AI provider unavailable; showing retrieved evidence instead.'
+            note='AI provider connection or response error; showing retrieved evidence instead.'
     else: note='AI not configured. Showing relevant file excerpts (path-based retrieval, not an AI-generated answer).'
     return {'mode':'search','answer':note+'\n\n'+'\n\n'.join(e['path']+'\n'+e['excerpt'][:850] for e in evidence),'sources':sources}
 
