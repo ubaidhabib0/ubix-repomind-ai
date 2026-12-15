@@ -11,7 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 load_dotenv()
-app = FastAPI(title='UBIX RepoMind AI', version='0.2.0')
+from app import storage
+app = FastAPI(title='UBIX RepoMind AI', version='0.3.0')
 API = 'https://api.github.com'
 IDENT = re.compile(r'[A-Za-z0-9_.-]+')
 LANG = {'.py':'Python','.ts':'TypeScript','.tsx':'TypeScript','.js':'JavaScript','.jsx':'JavaScript','.go':'Go','.rs':'Rust','.java':'Java','.cs':'C#','.cpp':'C++','.c':'C','.rb':'Ruby','.php':'PHP','.kt':'Kotlin','.swift':'Swift','.vue':'Vue','.html':'HTML','.css':'CSS','.sql':'SQL','.sh':'Shell','.md':'Markdown'}
@@ -96,9 +97,13 @@ def health(): return {'status':'ok','ai_enabled':bool(os.getenv('AI_API_KEY') an
 @app.post('/api/analyze')
 async def analyze(req: RepoRequest):
     repo = parse_repo(req.repository)
+    hit = await storage.cached(repo)
+    if hit is not None: return hit
     async with github_client() as client:
         meta, sha, files, truncated = await inventory(client, repo)
-    return summarize(repo,meta,sha,files,truncated)
+    result = summarize(repo,meta,sha,files,truncated)
+    await storage.save(repo,result)
+    return result
 
 def rank_files(files, question):
     words = set(re.findall(r'[a-z0-9_]+',question.lower())) - {'the','is','a','an','how','what','does','this','where','in','of','to','and','it','are','work','repository','code'}
@@ -120,6 +125,7 @@ async def chat(req: ChatRequest):
                 data = base64.b64decode(blob['content']).decode('utf-8',errors='replace')[:5500]
                 evidence.append({'path':f['path'],'excerpt':data,'url':f'https://github.com/{repo}/blob/{sha}/{quote(f["path"],safe="/")}'})
             except (HTTPException, ValueError, KeyError): continue
+    evidence = await storage.semantic_rank(repo, sha, req.question, evidence)
     sources = [{'path':e['path'],'url':e['url']} for e in evidence]
     if not evidence:
         return {'mode':'search','answer':'No eligible source files could be retrieved. Try another public repository.','sources':[]}

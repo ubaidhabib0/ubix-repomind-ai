@@ -73,4 +73,7 @@ npm run build
 ```
 
 ## Limitations
-Mocked backend tests are not live integration tests. The Next.js build has not been verified locally due to registry access restrictions. The folder map is not a dependency graph, retrieval is lexical rather than vector-based, and file trees can be truncated. Only 400 paths are displayed. AI output needs source verification. No repository code is executed. Public hosting requires request quotas, authentication and abuse prevention. PostgreSQL, pgvector, OAuth and deployment are planned, not implemented.
+Mocked backend tests are not live integration tests. The Next.js build has not been verified locally due to registry access restrictions. The folder map is not a dependency graph, retrieval is lexical rather than vector-based, and file trees can be truncated. Only 400 paths are displayed. AI output needs source verification. No repository code is executed. Public hosting requires request quotas, authentication and abuse prevention. PostgreSQL caching and optional pgvector reranking are implemented; OAuth remains planned.
+
+## Database (v0.3)
+Set DATABASE_URL to a PostgreSQL connection URL with SSL enabled, then apply `database/schema.sql`. Repository summaries cache for five minutes. Optional EMBEDDING_BASE_URL, EMBEDDING_API_KEY and EMBEDDING_MODEL configure a provider supporting 384-dimensional embeddings. Only the five lexically selected excerpts are reranked; this is not full-repository semantic indexing. Source excerpts are sent to the embedding provider and stored in the database. Keep credentials server-side. Without configuration the app falls back to live GitHub and lexical search.

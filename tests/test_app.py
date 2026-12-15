@@ -6,7 +6,7 @@ from app import main
 
 @pytest.fixture
 def client(monkeypatch):
-    for name in ('AI_BASE_URL','AI_API_KEY','AI_MODEL','GITHUB_TOKEN'):
+    for name in ('AI_BASE_URL','AI_API_KEY','AI_MODEL','GITHUB_TOKEN','DATABASE_URL','EMBEDDING_MODEL'):
         monkeypatch.delenv(name,raising=False)
     def handler(r):
         path=r.url.path
