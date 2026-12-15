@@ -18,6 +18,8 @@ def client(monkeypatch):
             return httpx.Response(200,json={'encoding':'base64','content':base64.b64encode(b'Example source code').decode()})
         return httpx.Response(404)
     monkeypatch.setattr(main,'github_client',lambda:httpx.AsyncClient(base_url=main.API,transport=httpx.MockTransport(handler)))
+    main._inventory_cache.clear()
+    main._blob_cache.clear()
     main.app.middleware_stack = None
     return TestClient(main.app)
 
@@ -70,3 +72,18 @@ def test_oauth_state(client,monkeypatch):
     assert r.status_code==303 and r.headers['location'].startswith('https://github.com/login/oauth/authorize?')
     assert 'HttpOnly' in r.headers['set-cookie'] and 'Secure' in r.headers['set-cookie']
     assert client.get('/api/auth/callback?code=fake&state=wrong').status_code==400
+
+
+def test_cache_reuses_public_inventory_and_blobs(client, monkeypatch):
+    import asyncio
+    original = main.get_json
+    calls = []
+    async def counted(client, path, **params):
+        calls.append(path)
+        return await original(client, path, **params)
+    monkeypatch.setattr(main, "get_json", counted)
+    first = client.post('/api/chat', json={'repository':'demo/sample','question':'main source code'})
+    count = len(calls)
+    second = client.post('/api/chat', json={'repository':'demo/sample','question':'main source code'})
+    assert first.status_code == second.status_code == 200
+    assert count == 5 and len(calls) == count
