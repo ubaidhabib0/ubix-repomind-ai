@@ -2,23 +2,75 @@
 
 Understand any codebase. Build without boundaries.
 
-Public GitHub repository analyzer with FastAPI, a standalone dashboard, and a Next.js dashboard. AI is optional; without a configured provider, the assistant returns source excerpts.
+A local-first developer intelligence MVP for public GitHub repositories. FastAPI powers a standalone dashboard and a Next.js / TypeScript dashboard.
+
+## Features
+- Repository metadata, language counts by file extension, technology markers and folder maps.
+- Searchable file paths and commit-pinned links.
+- Path-based retrieval of up to five small source files; optional OpenAI-compatible AI with transparent source-search fallback.
+- API docs, Dockerfile, tests and continuous integration.
 
 ## Run locally
+Use Python 3.12. On Windows PowerShell:
 
-```sh
-python -m venv .venv
-# Activate the environment before installing dependencies
-pip install -r requirements.txt
-python -m uvicorn app.main:app --reload
+```powershell
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-Open http://127.0.0.1:8000. API docs: `/docs`.
+On Linux/macOS:
 
-For the Next.js dashboard, run `npm install` and `npm run dev` in `frontend` with Node 22, while the backend is running. Open http://localhost:3000.
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env
+.venv/bin/python -m uvicorn app.main:app --reload
+```
 
-Copy `.env.example` to `.env` to configure an optional GitHub token and OpenAI-compatible provider. Never commit secrets. Selected public source excerpts are sent to the configured AI provider.
+Open http://127.0.0.1:8000 and try pallets/flask. API docs: /docs.
 
-## Validation
+## Next.js dashboard
+With the backend running and Node.js 22 installed:
 
-Run `pip install -r requirements-dev.txt` and `python -m pytest -q`. The tests mock GitHub. The Next.js build and live AI integration require separate verification. Folder maps are not dependency graphs; retrieval uses lexical file ranking. Public hosting requires rate limits, authentication and abuse prevention. PostgreSQL and OAuth are planned, not implemented.
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:3000. For separate deployments, set BACKEND_URL to the backend origin before building.
+
+## Enable AI (optional)
+Set AI_BASE_URL (including /v1 if required), AI_API_KEY and AI_MODEL in .env. Restart the backend. Questions and selected public source excerpts are sent to the chosen provider; charges and provider terms may apply. Never commit secrets. An optional read-only GITHUB_TOKEN raises GitHub rate limits. Only public repositories are supported.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  A[Next.js or standalone dashboard] --> B[FastAPI]
+  B --> C[GitHub REST API]
+  C --> D[Metadata and file tree]
+  D --> E[Folder map and file ranking]
+  E --> F[Selected source excerpts]
+  F --> G[Optional AI provider]
+  F --> H[Source search fallback]
+  G --> A
+  H --> A
+```
+
+## Tests
+
+```sh
+pip install -r requirements-dev.txt
+python -m pytest -q
+node --check app/static/app.js
+cd frontend
+npm install
+npm run typecheck
+npm run build
+```
+
+## Limitations
+Mocked backend tests are not live integration tests. The Next.js build has not been verified locally due to registry access restrictions. The folder map is not a dependency graph, retrieval is lexical rather than vector-based, and file trees can be truncated. Only 400 paths are displayed. AI output needs source verification. No repository code is executed. Public hosting requires request quotas, authentication and abuse prevention. PostgreSQL, pgvector, OAuth and deployment are planned, not implemented.
