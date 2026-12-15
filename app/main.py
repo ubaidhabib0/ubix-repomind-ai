@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 from app import storage, auth
 from app.safety import DemoGuard
-VERSION = '0.5.0'
+VERSION = '0.5.1'
 app = FastAPI(title='UBIX RepoMind AI', version=VERSION)
 app.include_router(auth.router)
 app.add_middleware(DemoGuard)
@@ -395,6 +395,28 @@ def source_excerpt(data, question, limit=3600):
     return '\n[... omitted lines ...]\n'.join(pieces)[:limit], ranges[0][0] + 1, ranges[-1][1]
 
 
+def normalize_answer(answer, question):
+    """Unwrap only an accidental answer envelope, preserving requested data/code."""
+    text = answer.strip()
+    # Be conservative when the question concerns a data format or a literal
+    # response: a one-field object may itself be the requested example.
+    if re.search(r'\b(?:json|jsonl|yaml|yml|xml|csv|toml|schema|payload|literal|verbatim)\b'
+                 r'|\b(?:request|response)\s+(?:body|object)\b'
+                 r'|\bstructured\s+(?:format|output|data)\b'
+                 r'|\bcode\s+(?:block|sample|example)\b', question, re.IGNORECASE):
+        return text
+    fence = re.fullmatch(r'```json[ \t]*\r?\n(.*?)\r?\n```', text, re.DOTALL | re.IGNORECASE)
+    candidate = fence.group(1) if fence else text
+    try:
+        envelope = json.loads(candidate)
+    except (ValueError, TypeError):
+        return text
+    if (isinstance(envelope, dict) and set(envelope) == {'answer'}
+            and isinstance(envelope['answer'], str) and envelope['answer'].strip()):
+        return envelope['answer'].strip()
+    return text
+
+
 async def generate_answer(repo, question, evidence):
     """One transient retry inside a wall-clock deadline, with safe diagnostics."""
     if not all(os.getenv(k) for k in ('AI_BASE_URL','AI_API_KEY','AI_MODEL')):
@@ -414,7 +436,10 @@ async def generate_answer(repo, question, evidence):
                 'Do not invent runtime results, credentials, deployments, or changes. Operational constraints such as '
                 'do not change keys are constraints, not the topic to answer or acknowledge. '
                 'If the message contains no repository question, ask what the user wants to know about the code. '
-                'Lead with the answer and keep it specific to the question.'
+                'Lead with the answer and keep it specific to the question. '
+                'Use readable prose with paragraphs or lists unless the question explicitly requests a structured format or code. '
+                'The input JSON is only a container for the question and evidence; do not wrap an ordinary prose answer '
+                'in a JSON object or JSON code fence.'
             )},
             {'role': 'user', 'content': json.dumps({
                 'repository': repo,
@@ -450,7 +475,7 @@ async def generate_answer(repo, question, evidence):
                     answer = response.json()['choices'][0]['message']['content']
                     if not isinstance(answer, str) or not answer.strip():
                         raise ValueError('Empty provider response')
-                    return answer.strip(), '', 0
+                    return normalize_answer(answer, question), '', 0
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
         reasons = {400: 'the model request was rejected', 401: 'provider authentication failed',

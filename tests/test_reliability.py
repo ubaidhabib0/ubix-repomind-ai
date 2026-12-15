@@ -248,3 +248,39 @@ def test_github_deadline_returns_upstream_timeout_not_body_timeout(monkeypatch):
         response = client.post('/api/analyze', json={'repository': 'demo/sample'})
     assert response.status_code == 504
     assert response.headers['x-error-code'] == 'github_timeout'
+
+
+@pytest.mark.parametrize('question,provider_text,expected', [
+    ('How does the database connect?',
+     '```json\n{"answer":"Database connection uses connect().\\n\\nSee app/storage.py."}\n```',
+     'Database connection uses connect().\n\nSee app/storage.py.'),
+    ('How does the database connect?',
+     '{"answer":"Database connection uses connect() in app/storage.py."}',
+     'Database connection uses connect() in app/storage.py.'),
+    ('Return the answer as JSON with one answer field.',
+     '{"answer":"Database connection uses connect()."}',
+     '{"answer":"Database connection uses connect()."}'),
+    ('Show a JSON example of the response.',
+     '```json\n{"answer":"Example response"}\n```',
+     '```json\n{"answer":"Example response"}\n```'),
+    ('Explain the repository response.',
+     '```json\n{"mode":"ai","answer":"Example response"}\n```',
+     '```json\n{"mode":"ai","answer":"Example response"}\n```'),
+    ('How does the database connect?',
+     '```python\nconfig = {"answer": "example"}\n```',
+     '```python\nconfig = {"answer": "example"}\n```'),
+    ('How does the database connect?',
+     'The response contains an answer.\n```json\n{"answer":"Example"}\n```',
+     'The response contains an answer.\n```json\n{"answer":"Example"}\n```'),
+    ('How does the database connect?',
+     '```json\n{"answer": "unfinished"\n```',
+     '```json\n{"answer": "unfinished"\n```'),
+    ('How does the database connect?', '{"answer":""}', '{"answer":""}'),
+])
+def test_provider_answer_format_preserves_code_and_unwraps_accidental_envelope(monkeypatch, question, provider_text, expected):
+    configure_ai(monkeypatch)
+    mock_clients(monkeypatch, lambda request: httpx.Response(200, json={
+        'choices': [{'message': {'content': provider_text}}]}))
+    answer, notice, wait = asyncio.run(main.generate_answer('demo/sample', question,
+        [{'path': 'app/storage.py', 'excerpt': '13: async def connect(): pass'}]))
+    assert answer == expected and notice == '' and wait == 0
