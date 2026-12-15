@@ -44,8 +44,7 @@ async def fetch_vectors(client, base, key, model, question, evidence):
             raise ValueError("Unsupported native embedding model")
         resource = "models/" + model
         requests = [
-            {"model": resource, "content": {"parts": [{"text": text}]},
-             "outputDimensionality": 384,
+            {"model": resource, "content": {"parts": [{"text": text.encode("utf-8")[:1500].decode("utf-8", errors="ignore") or " "}]},
              "taskType": "RETRIEVAL_QUERY" if i == 0 else "RETRIEVAL_DOCUMENT"}
             for i, text in enumerate(texts)
         ]
@@ -53,7 +52,11 @@ async def fetch_vectors(client, base, key, model, question, evidence):
             "https://generativelanguage.googleapis.com/v1beta/" + resource + ":batchEmbedContents",
             headers={"x-goog-api-key": key}, json={"requests": requests})
         response.raise_for_status()
-        return [item["values"] for item in response.json()["embeddings"]]
+        # Matryoshka embeddings support prefix reduction; pgvector uses cosine distance.
+        raw = [item["values"] for item in response.json()["embeddings"]]
+        if any(len(vector) < 384 for vector in raw):
+            raise ValueError("Embedding dimension too small")
+        return [vector[:384] for vector in raw]
     response = await client.post(base.rstrip("/") + "/embeddings",
         headers={"Authorization": "Bearer " + key},
         json={"model": model, "input": texts, "dimensions": 384})
@@ -80,6 +83,7 @@ async def semantic_rank(repo, sha, question, evidence):
             order={row[0]:i for i,row in enumerate(await cur.fetchall())}
         return sorted(evidence,key=lambda e:order.get(e["path"],len(order)))
     except httpx.HTTPStatusError as exc:
+        # Never log provider response bodies, request URLs, or credentials.
         log.warning("Embedding provider HTTP %s; using lexical ranking", exc.response.status_code)
         return evidence
     except (psycopg.Error,httpx.HTTPError,ValueError,KeyError,TypeError,IndexError):
